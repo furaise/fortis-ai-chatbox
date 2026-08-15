@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs";
+const data=JSON.parse(fs.readFileSync(new URL("../app/symptom-routing.json",import.meta.url),"utf8"));
+const norm=value=>value.toLowerCase().replace(/[^a-z0-9\s]/g," ").replace(/\s+/g," ").trim();
+const common=new Set(["i","am","is","are","a","an","the","my","with","and","or","of","to","in","have","has","had","feel","feeling"]);
+const tokens=value=>norm(value).split(" ").filter(x=>x.length>1&&!common.has(x));
+const termScore=(input,term)=>{const key=norm(term);if(!key)return 0;if(input.includes(key))return key.length+30;const wanted=tokens(key),present=new Set(tokens(input)),hits=wanted.filter(x=>present.has(x)).length;return hits>=Math.min(2,wanted.length)&&hits/wanted.length>=.6?hits*8/wanted.length:0};
+const emergency=value=>{const input=norm(value);return data.emergencies.find(rule=>[rule.trigger,...rule.phrases].some(p=>termScore(input,p)>=8))};
+const route=value=>{const input=norm(value);let best=null;for(const item of data.routes)for(const term of [item.phrase,...item.synonyms]){const score=termScore(input,term)+(norm(term)===input?100:0);if(score>0&&(!best||score>best.score))best={item,score}}return best?.item};
+test("imports every workbook rule",()=>{assert.equal(data.routes.length,369);assert.equal(data.emergencies.length,15);assert.equal(Object.keys(data.followups).length,13)});
+test("emergency override catches stroke and severe breathing phrases",()=>{assert.equal(emergency("my face is drooping and speech is difficult").id,"EMR-003");assert.equal(emergency("I am gasping and cannot breathe").id,"EMR-002")});
+test("routine routes match synonyms and specialties",()=>{assert.equal(route("I have pimples and breakouts").primary,"Dermatologist");assert.match(route("I feel a burning sensation when passing urine").category,/Kidney & Urinary/);assert.equal(route("I need stroke rehabilitation").id,"SYM-0369")});
